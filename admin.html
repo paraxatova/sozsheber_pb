@@ -38,7 +38,6 @@
 </head>
 <body>
 
-<!-- 1. LOGIN AYNASI -->
 <div id="loginBox" class="login-box">
     <div class="header-top">
         <h2>Admin Panelge Kiriw</h2>
@@ -56,7 +55,6 @@
     <button class="primary-btn" style="width: 100%;" onclick="loginAdmin()">Kiriw</button>
 </div>
 
-<!-- 2. ADMIN PANEL -->
 <div id="adminContainer" class="container hidden">
     <div class="header-top">
         <div>
@@ -69,4 +67,215 @@
         </div>
     </div>
 
-    <!-- Xabarlandırıw
+    <div id="statusMsg" class="status-msg"></div>
+
+    <div class="form-group">
+        <input type="text" id="newWordInput" placeholder="Jańa sóz kiritiń..." onkeyup="if(event.key==='Enter') addWord()">
+        <button class="primary-btn" onclick="addWord()">+ Qosıw</button>
+    </div>
+
+    <div class="form-group">
+        <input type="text" id="searchInput" placeholder="Sózdi izlew..." onkeyup="debouncedLoadWords()">
+    </div>
+
+    <table>
+        <thead>
+            <tr>
+                <th>ID</th>
+                <th>Sóz</th>
+                <th style="text-align: right;">Ámel</th>
+            </tr>
+        </thead>
+        <tbody id="wordsTableBody">
+            <tr><td colspan="3">Júklenbekte...</td></tr>
+        </tbody>
+    </table>
+</div>
+
+<script>
+    const API_BASE = 'https://sozsheber-bp-git-857145237931.europe-west1.run.app';
+    const ADMIN_API_URL = `${API_BASE}/api/admin/words`;
+
+    function getToken() {
+        return sessionStorage.getItem('sozsheber_token');
+    }
+
+    function showStatus(elementId, text, type) {
+        const el = document.getElementById(elementId);
+        el.textContent = text;
+        el.className = 'status-msg ' + type;
+    }
+
+    function openAdminPanel() {
+        document.getElementById('loginBox').classList.add('hidden');
+        document.getElementById('adminContainer').classList.remove('hidden');
+        loadWords();
+    }
+
+    function logoutAdmin() {
+        sessionStorage.removeItem('sozsheber_token');
+        document.getElementById('adminContainer').classList.add('hidden');
+        document.getElementById('loginBox').classList.remove('hidden');
+        document.getElementById('loginPass').value = '';
+    }
+
+    async function loginAdmin() {
+        const username = document.getElementById('loginUser').value.trim();
+        const password = document.getElementById('loginPass').value.trim();
+        if (!username || !password) {
+            return showStatus('loginMsg', 'Login hám paroldi kiritiń!', 'status-error');
+        }
+
+        showStatus('loginMsg', 'Tekserilmekte...', 'status-exists');
+
+        try {
+            const res = await fetch(`${API_BASE}/api/admin/login`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ username, password })
+            });
+            const data = await res.json();
+
+            if (data.success && data.token) {
+                sessionStorage.setItem('sozsheber_token', data.token);
+                document.getElementById('loginMsg').className = 'status-msg';
+                openAdminPanel();
+            } else {
+                showStatus('loginMsg', data.message || 'Login yamasa parol qáte!', 'status-error');
+            }
+        } catch (e) {
+            showStatus('loginMsg', 'Server menen baylanıs joq! (Backend URL tekseriń)', 'status-error');
+        }
+    }
+
+    async function loadWords() {
+        const query = document.getElementById('searchInput').value;
+        try {
+            const res = await fetch(`${ADMIN_API_URL}?q=${encodeURIComponent(query)}`, {
+                headers: { 'Authorization': `Bearer ${getToken()}` }
+            });
+            if (res.status === 401) return logoutAdmin();
+
+            const result = await res.json();
+            if (typeof result.total === 'number') {
+                document.getElementById('totalCount').textContent = result.total.toLocaleString('ru-RU');
+            }
+
+            const tbody = document.getElementById('wordsTableBody');
+            tbody.innerHTML = '';
+
+            if (result.data && result.data.length > 0) {
+                result.data.forEach(item => {
+                    const safeWord = item.word.replace(/'/g, "\\'");
+                    tbody.innerHTML += `
+                        <tr>
+                            <td>${item.id}</td>
+                            <td><b>${item.word}</b></td>
+                            <td class="actions-cell">
+                                <button class="edit-btn" onclick="editWord(${item.id}, '${safeWord}')">Redaktorlaw</button>
+                                <button class="del-btn" onclick="deleteWord(${item.id})">Óshiriw</button>
+                            </td>
+                        </tr>
+                    `;
+                });
+            } else {
+                tbody.innerHTML = '<tr><td colspan="3">Sóz tabılmadı.</td></tr>';
+            }
+        } catch (e) {
+            document.getElementById('wordsTableBody').innerHTML = '<tr><td colspan="3" style="color:red;">Server menen baylanıs joq!</td></tr>';
+        }
+    }
+
+    async function addWord() {
+        const input = document.getElementById('newWordInput');
+        const word = input.value.trim();
+        if (!word) return showStatus('statusMsg', 'Sóz kiritiń!', 'status-error');
+
+        try {
+            const res = await fetch(ADMIN_API_URL, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${getToken()}`
+                },
+                body: JSON.stringify({ word: word })
+            });
+            if (res.status === 401) return logoutAdmin();
+
+            const data = await res.json();
+            if (data.exists) {
+                showStatus('statusMsg', data.message, 'status-exists');
+            } else if (data.success) {
+                showStatus('statusMsg', data.message, 'status-success');
+                input.value = '';
+                loadWords();
+            } else {
+                showStatus('statusMsg', data.message || 'Qátelik júz berdi!', 'status-error');
+            }
+        } catch (e) {
+            showStatus('statusMsg', 'Server menen baylanıs joq!', 'status-error');
+        }
+    }
+
+    async function editWord(id, oldWord) {
+        const updated = prompt('Sózdi redaktorlań:', oldWord);
+        if (updated === null) return;
+        const cleanWord = updated.trim();
+        if (!cleanWord || cleanWord.toLowerCase() === oldWord.toLowerCase()) return;
+
+        try {
+            const res = await fetch(`${ADMIN_API_URL}/${id}`, {
+                method: 'PUT',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${getToken()}`
+                },
+                body: JSON.stringify({ word: cleanWord })
+            });
+            if (res.status === 401) return logoutAdmin();
+
+            const data = await res.json();
+            if (data.exists) {
+                showStatus('statusMsg', data.message, 'status-exists');
+            } else if (data.success) {
+                showStatus('statusMsg', data.message, 'status-success');
+                loadWords();
+            } else {
+                showStatus('statusMsg', data.message || 'Qátelik júz berdi!', 'status-error');
+            }
+        } catch (e) {
+            showStatus('statusMsg', 'Server menen baylanıs joq!', 'status-error');
+        }
+    }
+
+    async function deleteWord(id) {
+        if (!confirm('Rastan usı sózdi óshirmekshisiz be?')) return;
+        try {
+            const res = await fetch(`${ADMIN_API_URL}/${id}`, {
+                method: 'DELETE',
+                headers: { 'Authorization': `Bearer ${getToken()}` }
+            });
+            if (res.status === 401) return logoutAdmin();
+
+            const data = await res.json();
+            if (data.success) {
+                showStatus('statusMsg', data.message || 'Sóz óshirildi.', 'status-success');
+                loadWords();
+            }
+        } catch (e) {
+            showStatus('statusMsg', 'Óshiriwde qátelik júz berdi!', 'status-error');
+        }
+    }
+
+    let searchTimer;
+    function debouncedLoadWords() {
+        clearTimeout(searchTimer);
+        searchTimer = setTimeout(loadWords, 300);
+    }
+
+    if (getToken()) {
+        openAdminPanel();
+    }
+</script>
+</body>
+</html>
